@@ -23,6 +23,6 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
 
 ## Layout
 
-- `cmd/slack-format` - thin entrypoint (stdin -> clipboard, `--stdout` to dump Delta)
+- `cmd/slackfmt-go` - thin entrypoint (stdin -> clipboard, `--stdout` to dump Delta)
 - `internal/render` - Markdown -> Quill Delta + plain-text fallback + mention injection
 - `internal/clipboard` - Chromium pickle packing + NSPasteboard write

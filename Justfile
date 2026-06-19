@@ -1,6 +1,6 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-binary := "slack-format"
+binary := "slackfmt-go"
 prefix := env_var_or_default("PREFIX", env_var("HOME") + "/.local/bin")
 
 [private]

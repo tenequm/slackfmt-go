@@ -12,7 +12,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "slack-format:", err)
+		fmt.Fprintln(os.Stderr, "slackfmt-go:", err)
 		os.Exit(1)
 	}
 }
