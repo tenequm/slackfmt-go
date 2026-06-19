@@ -5,6 +5,7 @@
 package render
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -46,7 +47,17 @@ func Convert(markdown string) (Result, error) {
 	doc := md.Parser().Parse(text.NewReader(src))
 
 	b := &builder{src: src}
+	prevStop := -1
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
+		if start, stop, ok := blockBounds(n); ok {
+			// A blank line in the source (>=2 newlines between blocks) becomes
+			// a blank line in Slack, so sections stay visually separated.
+			if prevStop >= 0 && prevStop <= start &&
+				bytes.Count(src[prevStop:start], []byte{'\n'}) >= 2 {
+				b.newline(nil)
+			}
+			prevStop = stop
+		}
 		b.block(n, nil)
 	}
 
@@ -70,6 +81,30 @@ func Convert(markdown string) (Result, error) {
 		return Result{}, fmt.Errorf("marshal delta: %w", err)
 	}
 	return Result{DeltaJSON: string(data), Plain: plain(ops), Mentions: mentions}, nil
+}
+
+// blockBounds returns the source byte range a block spans, descending into
+// children for container blocks (lists, blockquotes) that hold no lines of
+// their own. Used to detect blank-line gaps between top-level blocks.
+func blockBounds(n ast.Node) (start, stop int, ok bool) {
+	if lines := n.Lines(); lines != nil && lines.Len() > 0 {
+		return lines.At(0).Start, lines.At(lines.Len() - 1).Stop, true
+	}
+	start, stop = 1<<62, -1
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		cs, ce, cok := blockBounds(c)
+		if !cok {
+			continue
+		}
+		ok = true
+		if cs < start {
+			start = cs
+		}
+		if ce > stop {
+			stop = ce
+		}
+	}
+	return start, stop, ok
 }
 
 func (b *builder) push(insert string, attrs map[string]any) {

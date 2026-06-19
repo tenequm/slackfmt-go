@@ -66,6 +66,26 @@ func TestConvertList(t *testing.T) {
 	}
 }
 
+func TestBlankLineBetweenBlocksPreserved(t *testing.T) {
+	r, err := Convert("a\n\nb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.DeltaJSON, `a\n\nb`) {
+		t.Errorf("blank line between blocks not preserved\ngot: %s", r.DeltaJSON)
+	}
+}
+
+func TestAdjacentBlocksNotSpaced(t *testing.T) {
+	r, err := Convert("a\nb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.DeltaJSON, `a\n\nb`) {
+		t.Errorf("soft-wrapped lines should not gain a blank line\ngot: %s", r.DeltaJSON)
+	}
+}
+
 func TestMentionInCodeNotInjected(t *testing.T) {
 	r, err := Convert("`<@U0123456789>`")
 	if err != nil {
