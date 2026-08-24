@@ -8,23 +8,35 @@ linters:
   enable:
     - bodyclose
     - copyloopvar
+    - dupl
     - durationcheck
+    - err113
     - errname
     - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - goconst
     - gocritic
     - gosec
     - intrange
     - misspell
+    - modernize
+    - musttag
     - nakedret
+    - nestif
     - nilerr
     - noctx
     - nolintlint
+    - nonamedreturns
     - perfsprint
     - prealloc
     - revive
+    - thelper
     - unconvert
     - unparam
     - usestdlibvars
+    - usetesting
     - wastedassign
     - whitespace
     - wrapcheck
@@ -32,6 +44,11 @@ linters:
     govet:
       enable:
         - shadow
+    errcheck:
+      check-type-assertions: true
+    gocritic:
+      enabled-checks:
+        - nestingReduce
     # revive runs with its default rule set. enable-all-rules is deliberately
     # NOT used: it activates exploration-only rules (cognitive-complexity max 7,
     # add-constant on byte widths, etc.) that fight a legitimate AST walker and
@@ -46,7 +63,9 @@ linters:
     rules:
       - path: _test\.go
         linters:
+          - dupl
           - errcheck
+          - gocyclo
           - gosec
           - wrapcheck
 
@@ -66,4 +85,7 @@ output:
       path: stdout
       print-linter-name: true
       colors: true
+  sort-order:
+    - linter
+    - file
   show-stats: true

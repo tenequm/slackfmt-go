@@ -2,10 +2,13 @@ package clipboard
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"unicode/utf16"
 )
+
+var errLengthRange = errors.New("length out of uint32 range")
 
 // buildWebCustomData packs a single slack/texty entry into the Chromium
 // web-custom-data pickle format that Slack's Electron client reads on paste.
@@ -52,7 +55,7 @@ func appendString16(dst []byte, s string) ([]byte, error) {
 // pickle's 32-bit fields can never silently overflow.
 func toUint32(n int) (uint32, error) {
 	if n < 0 || n > math.MaxUint32 {
-		return 0, fmt.Errorf("length %d out of uint32 range", n)
+		return 0, fmt.Errorf("%w: %d", errLengthRange, n)
 	}
 	return uint32(n), nil
 }

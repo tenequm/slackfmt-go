@@ -12,6 +12,11 @@ default:
 fmt:
     golangci-lint fmt ./...
 
+# Check formatting without modifying (CI-safe)
+[group('quality')]
+fmt-check:
+    golangci-lint fmt --diff ./...
+
 # Run linter
 [group('quality')]
 lint:
@@ -39,15 +44,20 @@ install: build
     install -m 0755 {{ binary }} {{ prefix }}/{{ binary }}
     @echo "installed {{ prefix }}/{{ binary }}"
 
+# Report known vulnerabilities in dependencies
+[group('quality')]
+vuln:
+    go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
 # Tidy and verify modules
 [group('deps')]
 tidy:
     go mod tidy
     go mod verify
 
-# Full gate: lint + test
+# Full gate: format check + lint + test
 [group('ci')]
-check: lint test
+check: fmt-check lint test
     @echo "All checks passed"
 
 # Remove build artifacts

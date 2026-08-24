@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"regexp"
 	"strings"
 
@@ -86,25 +88,21 @@ func Convert(markdown string) (Result, error) {
 // blockBounds returns the source byte range a block spans, descending into
 // children for container blocks (lists, blockquotes) that hold no lines of
 // their own. Used to detect blank-line gaps between top-level blocks.
-func blockBounds(n ast.Node) (start, stop int, ok bool) {
+func blockBounds(n ast.Node) (int, int, bool) {
 	if lines := n.Lines(); lines != nil && lines.Len() > 0 {
 		return lines.At(0).Start, lines.At(lines.Len() - 1).Stop, true
 	}
-	start, stop = 1<<62, -1
+	start, stop, found := math.MaxInt, -1, false
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		cs, ce, cok := blockBounds(c)
 		if !cok {
 			continue
 		}
-		ok = true
-		if cs < start {
-			start = cs
-		}
-		if ce > stop {
-			stop = ce
-		}
+		found = true
+		start = min(start, cs)
+		stop = max(stop, ce)
 	}
-	return start, stop, ok
+	return start, stop, found
 }
 
 func (b *builder) push(insert string, attrs map[string]any) {
@@ -301,9 +299,7 @@ func plain(ops []Op) string {
 
 func with(attrs map[string]any, key string, val any) map[string]any {
 	next := make(map[string]any, len(attrs)+1)
-	for k, v := range attrs {
-		next[k] = v
-	}
+	maps.Copy(next, attrs)
 	next[key] = val
 	return next
 }
