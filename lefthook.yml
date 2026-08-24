@@ -4,6 +4,9 @@ pre-commit:
     private-data:
       # This repo is public: block real Slack ids, org names and ticket refs.
       run: ./scripts/check-private-data.sh {staged_files}
+    secrets:
+      # Credentials and tokens, which the check above does not look for.
+      run: betterleaks git --staged --no-banner --redact
     fmt:
       glob: "*.go"
       run: golangci-lint fmt {staged_files}

@@ -32,6 +32,17 @@ jobs:
           name: test-results
           path: tests.xml
 
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # betterleaks scans history, not just the tip
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go run github.com/betterleaks/betterleaks@latest git --no-banner --redact
+
   vuln:
     runs-on: macos-latest
     steps:

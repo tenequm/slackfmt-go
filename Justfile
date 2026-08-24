@@ -22,6 +22,11 @@ fmt-check:
 private-data:
     ./scripts/check-private-data.sh
 
+# Scan the full history for committed credentials
+[group('quality')]
+secrets:
+    betterleaks git --no-banner --redact
+
 # Run linter
 [group('quality')]
 lint:
@@ -67,7 +72,7 @@ tidy:
 
 # Full gate: format check + lint + test
 [group('ci')]
-check: private-data fmt-check lint test
+check: private-data secrets fmt-check lint test
     @echo "All checks passed"
 
 # Remove build artifacts

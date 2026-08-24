@@ -18,7 +18,10 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
   `@example-team`, `#general`, `TICKET-123`). No real user IDs, names,
   workspaces, or org references. `scripts/check-private-data.sh` enforces this
   from the pre-commit hook, `just check`, and CI; add new placeholders to its
-  allowlist rather than working around it.
+  allowlist rather than working around it. `betterleaks` runs alongside it for
+  credentials and tokens, which that script does not look for
+  (`brew install betterleaks`). It is the maintained successor to gitleaks,
+  which its own author has frozen to security patches only.
 - Follow the go-dev stack: gofumpt formatting, golangci-lint v2 gate,
   gotestsum, `just check` before every commit.
 - cgo is required (AppKit pasteboard); builds need `CGO_ENABLED=1` and the
