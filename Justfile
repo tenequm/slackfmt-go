@@ -59,10 +59,14 @@ install: build
 vuln:
     go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-# Install git hooks (format + lint on commit, tests on push)
+# Install git hooks (format + lint + leak checks on commit, tests on push)
 [group('deps')]
 hooks:
-    go run github.com/evilmartians/lefthook/v2@latest install
+    # Must be a real binary, not `go run`: the generated hook shells out to
+    # `lefthook` and, when it is not on PATH, prints a notice and lets the
+    # commit through - a silently disabled hook.
+    @command -v lefthook >/dev/null || { echo "lefthook not on PATH - brew install lefthook"; exit 1; }
+    lefthook install
 
 # Tidy and verify modules
 [group('deps')]

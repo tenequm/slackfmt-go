@@ -26,6 +26,10 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
   gotestsum, `just check` before every commit.
 - cgo is required (AppKit pasteboard); builds need `CGO_ENABLED=1` and the
   macOS toolchain. Keep the Objective-C in `internal/clipboard/pasteboard.m`.
+- Local tooling: `brew install lefthook betterleaks`, then `just hooks`. Both
+  must be real binaries - a missing `lefthook` makes the generated hook print a
+  notice and let the commit through, so the leak checks are silently off. CI
+  runs the same checks, which is the backstop for exactly that.
 
 ## Layout
 
