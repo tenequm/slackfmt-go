@@ -40,22 +40,53 @@ Write mention tokens and they become real, notifying chips on paste.
 **User groups:**
 
 - `<!subteam^S0123456789|@example-team>` - Slack's own syntax, and the preferred form.
-- `<!subteam^S0123456789>` - label falls back to the raw ID, as above.
 - `<@S0123456789|@example-team>` - accepted alias, for symmetry with the user form.
 
+**Channels:** `<#C0123456789|#general>`
+
+**Broadcasts:** `<!here>`, `<!channel>`, `<!everyone>`
+
 ```sh
-printf 'ping <@U0123456789|@Jane Doe> and <!subteam^S0987654321|@example-team>' | slackfmt-go
+printf 'ping <@U0123456789|@Jane Doe> and <!subteam^S0987654321|@example-team> in <#C0123456789|#general>' | slackfmt-go
 ```
 
-Always pass the label. Groups are emitted with `mention: true` and users with
-`mention: false`, matching what Slack itself puts on the clipboard.
+Always pass the label; without one the chip falls back to the raw ID.
 
 Mention tokens inside code spans and code blocks are left as literal text, so
 documenting the syntax never fires a real ping.
 
 Find an ID in Slack: a person's via profile -> overflow menu -> *Copy member ID*;
-a group's via the group's page URL, or by copying a message that mentions it and
-running `slackfmt-go --inspect`.
+a channel's from the bottom of its About tab; a group's by copying a message
+that mentions it and running `slackfmt-go --inspect`.
+
+### What Slack does with these
+
+Two details are worth knowing, because they surprise people:
+
+- **Slack silently drops a chip whose ID it cannot resolve locally.** On paste
+  it checks every ID against the client's *local* store without fetching, so a
+  perfectly valid ID for a user that client has not loaded pastes as plain
+  text. The text survives; the chip does not.
+- **Broadcasts do not survive a thread composer.** `@here` / `@channel` /
+  `@everyone` are stripped when pasted into a thread reply and only work in a
+  channel's main composer. `slackfmt-go` warns when you use one.
+
+The `mention` and `unverified` fields in the emitted entity are display flags
+Slack computes per reader; neither survives sending, where only the ID matters.
+
+### Warnings
+
+Input that converts cleanly but would paste wrongly is reported on stderr
+without failing the run:
+
+- `*single asterisks*` - Slack mrkdwn bold, but GFM *italic*, so it silently
+  pastes as the wrong style
+- literal `•` bullets, which do not become a real list
+- `@name` written as prose, which pastes as inert text
+- broadcasts, per the thread-composer note above
+
+Input beyond Slack's 50,000-character paste ceiling is rejected outright,
+since Slack would cancel the paste and insert nothing.
 
 ### Supported formatting
 
@@ -66,10 +97,17 @@ lists (nested), blockquotes, and headings - standard GitHub-flavored Markdown.
 
 - `--stdout` - print the Quill Delta JSON instead of writing the clipboard (debugging)
 - `--inspect` - print the Slack Delta currently *on* the clipboard and exit
+- `--quiet` - suppress the success line; warnings and errors still print
 
 `--inspect` reads the payload back out, which is the way to check what was
 written and to learn how Slack encodes something: copy a message out of Slack,
 run `slackfmt-go --inspect`, and read the Delta it produced.
+
+Every write is read back before the success line is printed, so
+`Copied and verified on the clipboard` is a checked statement rather than a
+claim. The rich flavor is destroyed by any intervening clipboard write - a
+non-zero exit means the payload is no longer there and the paste would land as
+plain text.
 
 ## Development
 

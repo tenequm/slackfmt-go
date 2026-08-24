@@ -36,7 +36,14 @@ afterwards. This is load-bearing, not incidental: the content of
 strip the angle brackets the token depends on. Do not move mention handling
 back to a post-parse pass over the ops.
 
-The `slackmention` entity's `mention` field is `true` for usergroup (`S`) ids
-and `false` for user (`U`/`W`) ids - verified by decoding Slack's own clipboard
-output, not inferred. Verify against a real payload via `--inspect` before
-changing anything about the entity shape.
+`mention` is **not** a user-versus-group distinction. Slack computes it as a
+display highlight relative to whoever is copying: true for broadcast keywords,
+or when the token is in that reader's highlight-words list. We can only
+reproduce the broadcast case, so `mention` is true for `BK*` ids and false for
+everything else. Neither `mention` nor `unverified` survives sending - the
+message is serialized as `<@ID|label>` and only the id matters.
+
+Entity ids classify by shape, as they do in Slack: `U`/`W` person, `S` group,
+`C`/`G`/`D`/`Z` channel, `BK*` broadcast. Verify against a real payload with
+`--inspect` before changing anything about the entity shape - two samples are
+not a rule, which is how the `mention` field was first got wrong here.

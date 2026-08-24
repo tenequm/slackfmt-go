@@ -1,6 +1,7 @@
 package render
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -98,7 +99,9 @@ func TestMentionInCodeNotInjected(t *testing.T) {
 
 func TestConvertUsergroupMention(t *testing.T) {
 	// All three accepted spellings: Slack's own <!subteam^S..> form with and
-	// without a label, plus the <@S..> alias.
+	// without a label, plus the <@S..> alias. mention stays false - it is a
+	// per-reader highlight flag, not a group marker; see
+	// TestOnlyBroadcastsAreHighlighted.
 	for _, tc := range []struct{ name, src, wantLabel string }{
 		{"canonical with label", "ping <!subteam^S0123456789|@example-team> now", "@example-team"},
 		{"canonical bare", "ping <!subteam^S0123456789> now", "@S0123456789"},
@@ -113,7 +116,7 @@ func TestConvertUsergroupMention(t *testing.T) {
 				t.Fatalf("mentions = %d, want 1\ngot: %s", r.Mentions, r.DeltaJSON)
 			}
 			want := `"slackmention":{"id":"S0123456789","label":"` + tc.wantLabel +
-				`","mention":true,"unverified":false}`
+				`","mention":false,"unverified":false}`
 			if !strings.Contains(r.DeltaJSON, want) {
 				t.Errorf("want %s\ngot:  %s", want, r.DeltaJSON)
 			}
@@ -197,5 +200,93 @@ func TestPlainTextDoesNotDuplicateBareURLs(t *testing.T) {
 	}
 	if strings.Count(r.Plain, "https://example.com/x") != 1 {
 		t.Errorf("bare URL duplicated in fallback: %q", r.Plain)
+	}
+}
+
+func TestConvertChannelMention(t *testing.T) {
+	for _, tc := range []struct{ name, src, wantLabel string }{
+		{"with label", "see <#C0123456789|#general>", "#general"},
+		{"bare", "see <#C0123456789>", "#C0123456789"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := Convert(tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `"slackmention":{"id":"C0123456789","label":"` + tc.wantLabel +
+				`","mention":false,"unverified":false}`
+			if !strings.Contains(r.DeltaJSON, want) {
+				t.Errorf("want %s\ngot:  %s", want, r.DeltaJSON)
+			}
+		})
+	}
+}
+
+func TestConvertBroadcastMention(t *testing.T) {
+	// Broadcasts carry a synthetic BK id and always render highlighted.
+	for token, name := range map[string]string{
+		"<!here>":     "here",
+		"<!channel>":  "channel",
+		"<!everyone>": "everyone",
+	} {
+		r, err := Convert(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `"slackmention":{"id":"BK` + name + `","label":"@` + name +
+			`","mention":true,"unverified":false}`
+		if !strings.Contains(r.DeltaJSON, want) {
+			t.Errorf("%s: want %s\ngot:  %s", token, want, r.DeltaJSON)
+		}
+	}
+}
+
+// mention is a display-highlight flag, not a user-versus-group distinction:
+// only broadcasts are reproducible without knowing the reader's highlight words.
+func TestOnlyBroadcastsAreHighlighted(t *testing.T) {
+	r, err := Convert("<@U0123456789|@Jane> <!subteam^S0123456789|@eng> <#C0123456789|#general>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(r.DeltaJSON, `"mention":false`); n != 3 {
+		t.Errorf(`want 3 "mention":false, got %d\ngot: %s`, n, r.DeltaJSON)
+	}
+}
+
+func TestWarnsOnMrkdwnAndBareHandles(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"mrkdwn bold", "this is *important* work", "single-asterisk"},
+		{"bullet char", "• first item", "bullet character"},
+		{"bare handle", "ping @Jane please", "plain text"},
+		{"broadcast", "<!here> heads up", "thread composer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := Convert(tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(strings.Join(r.Warnings, "\n"), tc.want) {
+				t.Errorf("want a warning mentioning %q, got %v", tc.want, r.Warnings)
+			}
+		})
+	}
+}
+
+func TestNoWarningsOnWellFormedInput(t *testing.T) {
+	r, err := Convert("**bold** and `code`\n\n- item\n- item\n\n<@U0123456789|@Jane Doe> see [x](https://e.com)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Warnings) != 0 {
+		t.Errorf("expected no warnings, got %v", r.Warnings)
+	}
+}
+
+func TestRejectsInputBeyondSlackPasteLimit(t *testing.T) {
+	if _, err := Convert(strings.Repeat("x", MaxDeltaLength+1)); !errors.Is(err, ErrTooLong) {
+		t.Fatalf("want ErrTooLong, got %v", err)
+	}
+	if _, err := Convert(strings.Repeat("x", 100)); err != nil {
+		t.Fatalf("short input rejected: %v", err)
 	}
 }

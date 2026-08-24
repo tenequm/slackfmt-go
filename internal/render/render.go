@@ -7,12 +7,14 @@ package render
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -32,13 +34,30 @@ type Result struct {
 	DeltaJSON string
 	Plain     string
 	Mentions  int
+	// Warnings describe input that will paste in a way the author probably did
+	// not intend. They never stop a conversion.
+	Warnings []string
 }
+
+// MaxDeltaLength is the paste ceiling Slack's composer enforces; beyond it the
+// paste is cancelled outright and nothing is inserted.
+const MaxDeltaLength = 50_000
+
+// ErrTooLong reports input Slack's composer would refuse to paste.
+var ErrTooLong = errors.New("input exceeds Slack's paste limit")
 
 const indentKey = "indent"
 
-// mentionRe matches the user form <@U123|@Label>, Slack's own usergroup form
-// <!subteam^S123|@Label>, and <@S123> as a lenient alias for the latter.
-var mentionRe = regexp.MustCompile(`<(?:@([UWS][A-Z0-9]+)|!subteam\^(S[A-Z0-9]+))(?:\|([^>]*))?>`)
+// mentionRe matches every mention token this tool accepts:
+//
+//	<@U0123456789|@Jane Doe>          a person (also W ids)
+//	<!subteam^S0123456789|@example-team>  a user group, Slack's own spelling
+//	<@S0123456789|@example-team>          the same group, lenient alias
+//	<#C0123456789|#general>               a channel
+//	<!here> <!channel> <!everyone>    a broadcast
+var mentionRe = regexp.MustCompile(
+	`<(?:@([UWS][A-Z0-9]+)|!subteam\^(S[A-Z0-9]+)|#([CGDZ][A-Z0-9]+)|!(here|channel|everyone))(?:\|([^>]*))?>`,
+)
 
 // Mentions are lifted out of the source before Markdown parsing and put back
 // afterwards, because goldmark would otherwise consume some of them: the
@@ -56,9 +75,22 @@ var sentinelRe = regexp.MustCompile(string(sentinelOpen) + `(\d+)` + string(sent
 // mention is one extracted token: the entity to emit, plus the literal source
 // text to restore verbatim when it turns out to sit inside code.
 type mention struct {
-	raw   string
-	id    string
-	label string
+	raw       string
+	id        string
+	label     string
+	broadcast bool
+}
+
+// attrs builds the slackmention entity. Slack computes the `mention` field as
+// a *display highlight* relative to whoever is copying - true for broadcast
+// keywords, or when the token appears in that reader's highlight-words list -
+// so it is not a user-versus-group distinction. Neither `mention` nor
+// `unverified` survives sending: the message is serialized as <@ID|label> and
+// only the id matters. Broadcasts are the one case we can reproduce exactly.
+func (m mention) attrs() map[string]any {
+	return map[string]any{"slackmention": map[string]any{
+		"id": m.id, "label": m.label, "mention": m.broadcast, "unverified": false,
+	}}
 }
 
 // extractMentions swaps every mention token for a placeholder and returns the
@@ -73,19 +105,38 @@ func extractMentions(src string) (string, []mention) {
 
 	var found []mention
 	rewritten := mentionRe.ReplaceAllStringFunc(src, func(tok string) string {
-		m := mentionRe.FindStringSubmatch(tok)
-		id := m[1]
-		if id == "" {
-			id = m[2]
-		}
-		label := m[3]
-		if label == "" {
-			label = "@" + id
-		}
-		found = append(found, mention{raw: tok, id: id, label: label})
+		found = append(found, resolveMention(mentionRe.FindStringSubmatch(tok), tok))
 		return fmt.Sprintf("%c%d%c", sentinelOpen, len(found)-1, sentinelClose)
 	})
 	return rewritten, found
+}
+
+// resolveMention turns one regex match into the entity Slack expects. The id
+// shape is what Slack itself classifies on: U/W a person, S a group, C/G/D/Z a
+// channel; broadcasts carry a synthetic "BK"-prefixed id.
+func resolveMention(m []string, raw string) mention {
+	user, group, channel, broadcast, label := m[1], m[2], m[3], m[4], m[5]
+
+	switch {
+	case broadcast != "":
+		// @here / @channel / @everyone: id is BK+keyword and the chip always
+		// renders highlighted, matching what Slack writes for these.
+		return mention{raw: raw, id: "BK" + broadcast, label: "@" + broadcast, broadcast: true}
+	case channel != "":
+		if label == "" {
+			label = "#" + channel
+		}
+		return mention{raw: raw, id: channel, label: label}
+	default:
+		id := user
+		if id == "" {
+			id = group
+		}
+		if label == "" {
+			label = "@" + id
+		}
+		return mention{raw: raw, id: id, label: label}
+	}
 }
 
 type builder struct {
@@ -132,7 +183,15 @@ func Convert(markdown string) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("marshal delta: %w", err)
 	}
-	return Result{DeltaJSON: string(data), Plain: plain(ops), Mentions: count}, nil
+	if n := deltaLength(ops); n > MaxDeltaLength {
+		return Result{}, fmt.Errorf("%w: %d characters, limit %d", ErrTooLong, n, MaxDeltaLength)
+	}
+	return Result{
+		DeltaJSON: string(data),
+		Plain:     plain(ops),
+		Mentions:  count,
+		Warnings:  lintSource(stripped, mentions),
+	}, nil
 }
 
 // blockBounds returns the source byte range a block spans, descending into
@@ -318,15 +377,7 @@ func restoreMentions(ops []Op, mentions []mention) []Op {
 			if literal {
 				out = append(out, Op{Insert: ref.raw, Attributes: op.Attributes})
 			} else {
-				// Slack sets mention=true for usergroups (S ids) and false for
-				// individual users; verified against its own clipboard output.
-				out = append(out, Op{
-					Insert: ref.label,
-					Attributes: map[string]any{"slackmention": map[string]any{
-						"id": ref.id, "label": ref.label,
-						"mention": strings.HasPrefix(ref.id, "S"), "unverified": false,
-					}},
-				})
+				out = append(out, Op{Insert: ref.label, Attributes: ref.attrs()})
 			}
 			last = m[1]
 		}
@@ -409,4 +460,56 @@ func equalAttr(a, b any) bool {
 		return aok && bok && sameAttrs(am, bm)
 	}
 	return a == b
+}
+
+// deltaLength counts characters the way Quill does, which is what Slack's
+// paste ceiling is measured against.
+func deltaLength(ops []Op) int {
+	n := 0
+	for _, op := range ops {
+		n += utf8.RuneCountInString(op.Insert)
+	}
+	return n
+}
+
+var (
+	// mrkdwnBoldRe finds Slack-mrkdwn bold. It is valid GFM *italic*, so it
+	// converts silently into the wrong thing rather than failing.
+	mrkdwnBoldRe = regexp.MustCompile(`(^|[^*\w])\*[^*\s][^*\n]*\*($|[^*\w])`)
+	// bareHandleRe finds @name written as prose. It pastes as inert text: only
+	// an id token becomes a chip.
+	bareHandleRe = regexp.MustCompile(`(^|[^\w<@])@([A-Za-z][A-Za-z0-9._-]{1,30})`)
+)
+
+// lintSource reports input that converts cleanly but pastes wrongly. These are
+// the failure modes that produce a successful-looking run and a bad message.
+// It runs on the token-stripped source, so a label inside a mention token
+// cannot be mistaken for prose.
+func lintSource(src string, mentions []mention) []string {
+	var out []string
+
+	if mrkdwnBoldRe.MatchString(src) {
+		out = append(out, "found *single-asterisk* text: that is Slack mrkdwn bold but GFM italic, "+
+			"and it will paste as italic - use **bold**")
+	}
+	if strings.Contains(src, "\u2022") {
+		out = append(out, "found a literal bullet character: write list items as \"- item\" so they "+
+			"paste as a real list")
+	}
+	if handles := bareHandleRe.FindAllStringSubmatch(src, -1); handles != nil {
+		names := make([]string, 0, len(handles))
+		for _, h := range handles {
+			names = append(names, "@"+h[2])
+		}
+		out = append(out, "these read as mentions but will paste as plain text: "+
+			strings.Join(names, ", ")+" - use <@USERID|@Display Name>")
+	}
+	for _, m := range mentions {
+		if m.broadcast {
+			out = append(out, "broadcast "+m.label+" is stripped when pasted into a thread composer; "+
+				"it only survives in a channel's main composer")
+			break
+		}
+	}
+	return out
 }

@@ -49,6 +49,11 @@ install: build
 vuln:
     go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+# Install git hooks (format + lint on commit, tests on push)
+[group('deps')]
+hooks:
+    go run github.com/evilmartians/lefthook/v2@latest install
+
 # Tidy and verify modules
 [group('deps')]
 tidy:
