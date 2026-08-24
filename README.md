@@ -88,10 +88,22 @@ without failing the run:
 Input beyond Slack's 50,000-character paste ceiling is rejected outright,
 since Slack would cancel the paste and insert nothing.
 
+### Emoji
+
+`:shortcode:` becomes a real Slack emoji embed, with skin-tone modifiers kept
+on the same emoji (`:thumbsup::skin-tone-3:`).
+
+The pattern is deliberately narrow, and every candidate must be delimited by
+something other than an alphanumeric or a colon, so ordinary colon-delimited
+text is left alone: `12:30:45`, `ratio:2:1`, `a[1:2]`, `host:8080` and
+`key:value:pair` all pass through untouched. Shortcodes inside code spans stay
+literal.
+
 ### Supported formatting
 
 Bold, italic, strikethrough, inline code, code blocks, links, bullet/ordered
-lists (nested), blockquotes, and headings - standard GitHub-flavored Markdown.
+lists (nested), blockquotes, and headings - standard GitHub-flavored Markdown -
+plus the mention and emoji tokens above.
 
 ### Flags
 

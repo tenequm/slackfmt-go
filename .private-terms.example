@@ -1,0 +1,8 @@
+# Copy to .private-terms (untracked) and list anything that must never be
+# committed here: employer or client names, internal repo names, customer
+# names, ticket prefixes, internal hostnames. One extended regex per line.
+#
+# acme-corp
+# internal-service-name
+# PROJ-[0-9]+
+# git\.internal\.example\.com

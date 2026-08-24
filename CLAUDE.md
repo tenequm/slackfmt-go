@@ -38,6 +38,16 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
 - `internal/render` - Markdown -> Quill Delta + plain-text fallback + mentions
 - `internal/clipboard` - Chromium pickle pack/unpack + NSPasteboard read/write
 
+## Tokens
+
+`Op.Insert` is `any`, not `string`: Slack models emoji as embed objects
+(`{"slackemoji":{"text":":wave:"}}`) rather than characters. Anything walking
+ops must go through `Op.text()` and handle the embed case - `compact` must not
+merge across one, `plain` spells it, and `deltaLength` counts it as 1.
+
+Mentions and emoji share one extraction pass and one sentinel index space; add
+new token kinds there rather than inventing a second mechanism.
+
 ## Mentions
 
 Tokens are lifted out of the source *before* goldmark parses it and restored

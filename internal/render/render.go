@@ -23,10 +23,18 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-// Op is a single Quill Delta operation.
+// Op is a single Quill Delta operation. Insert is a string for text, or an
+// embed object such as {"slackemoji":{"text":":wave:"}} - Slack models emoji as
+// embeds rather than characters, so this cannot be typed as a string.
 type Op struct {
-	Insert     string         `json:"insert"`
+	Insert     any            `json:"insert"`
 	Attributes map[string]any `json:"attributes,omitempty"`
+}
+
+// text returns the op's string content, and false for an embed.
+func (o Op) text() (string, bool) {
+	str, ok := o.Insert.(string)
+	return str, ok
 }
 
 // Result holds everything needed to populate the clipboard.
@@ -73,12 +81,27 @@ const (
 var sentinelRe = regexp.MustCompile(string(sentinelOpen) + `(\d+)` + string(sentinelClose))
 
 // mention is one extracted token: the entity to emit, plus the literal source
-// text to restore verbatim when it turns out to sit inside code.
+// text to restore verbatim when it turns out to sit inside code. An emoji is
+// carried here too, so both kinds share one extraction pass and one sentinel
+// index space.
 type mention struct {
 	raw       string
 	id        string
 	label     string
 	broadcast bool
+	emoji     string // non-empty for an emoji embed, e.g. ":wave:"
+}
+
+// op renders the token as its Delta operation. Emoji are embeds and carry no
+// inline attributes of their own; the surrounding attributes still apply.
+func (m mention) op(inherited map[string]any) Op {
+	if m.emoji != "" {
+		return Op{
+			Insert:     map[string]any{"slackemoji": map[string]any{"text": m.emoji}},
+			Attributes: nonEmpty(inherited),
+		}
+	}
+	return Op{Insert: m.label, Attributes: m.attrs()}
 }
 
 // attrs builds the slackmention entity. Slack computes the `mention` field as
@@ -108,7 +131,61 @@ func extractMentions(src string) (string, []mention) {
 		found = append(found, resolveMention(mentionRe.FindStringSubmatch(tok), tok))
 		return fmt.Sprintf("%c%d%c", sentinelOpen, len(found)-1, sentinelClose)
 	})
-	return rewritten, found
+	// Emoji second, over the same index space: placeholders are private-use
+	// runes, which the emoji pattern cannot match.
+	return extractEmoji(rewritten, &found), found
+}
+
+// emojiRe matches a Slack shortcode, optionally carrying a skin-tone modifier
+// which Slack stores inside the same embed string. Deliberately narrow -
+// lowercase alphanumerics only - and every match is boundary-checked below, so
+// clock times, ratios and slice expressions cannot be mistaken for emoji.
+var emojiRe = regexp.MustCompile(`:([a-z0-9][a-z0-9_+-]{0,61}):(?:(:skin-tone-[2-6]:))?`)
+
+// extractEmoji replaces emoji shortcodes with placeholders, appending to the
+// same token slice the mention pass uses. A candidate is only taken when it is
+// bounded by something other than an alphanumeric or a colon: "12:30:45" and
+// "ratio:2:1" contain colon-delimited runs that would otherwise look like
+// shortcodes.
+func extractEmoji(src string, found *[]mention) string {
+	matches := emojiRe.FindAllStringSubmatchIndex(src, -1)
+	if matches == nil {
+		return src
+	}
+
+	var out strings.Builder
+	last := 0
+	for _, m := range matches {
+		if m[0] < last || !isolated(src, m[0], m[1]) {
+			continue
+		}
+		text := src[m[0]:m[1]]
+		*found = append(*found, mention{raw: text, emoji: text})
+		out.WriteString(src[last:m[0]])
+		fmt.Fprintf(&out, "%c%d%c", sentinelOpen, len(*found)-1, sentinelClose)
+		last = m[1]
+	}
+	out.WriteString(src[last:])
+	return out.String()
+}
+
+// isolated reports whether src[start:stop] is delimited by something other than
+// an alphanumeric or a colon on both sides.
+func isolated(src string, start, stop int) bool {
+	boundary := func(r rune) bool {
+		return r == ':' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+	}
+	if start > 0 {
+		if r, _ := utf8.DecodeLastRuneInString(src[:start]); boundary(r) {
+			return false
+		}
+	}
+	if stop < len(src) {
+		if r, _ := utf8.DecodeRuneInString(src[stop:]); boundary(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveMention turns one regex match into the entity Slack expects. The id
@@ -356,7 +433,12 @@ func restoreMentions(ops []Op, mentions []mention) []Op {
 			literal = code || block
 		}
 
-		matches := sentinelRe.FindAllStringSubmatchIndex(op.Insert, -1)
+		src, isText := op.text()
+		if !isText {
+			out = append(out, op)
+			continue
+		}
+		matches := sentinelRe.FindAllStringSubmatchIndex(src, -1)
 		if matches == nil {
 			out = append(out, op)
 			continue
@@ -365,24 +447,25 @@ func restoreMentions(ops []Op, mentions []mention) []Op {
 		last := 0
 		for _, m := range matches {
 			if m[0] > last {
-				out = append(out, Op{Insert: op.Insert[last:m[0]], Attributes: op.Attributes})
+				out = append(out, Op{Insert: src[last:m[0]], Attributes: op.Attributes})
 			}
-			idx, err := strconv.Atoi(op.Insert[m[2]:m[3]])
+			idx, err := strconv.Atoi(src[m[2]:m[3]])
 			if err != nil || idx >= len(mentions) {
-				out = append(out, Op{Insert: op.Insert[m[0]:m[1]], Attributes: op.Attributes})
+				out = append(out, Op{Insert: src[m[0]:m[1]], Attributes: op.Attributes})
 				last = m[1]
 				continue
 			}
 			ref := mentions[idx]
-			if literal {
+			switch {
+			case literal:
 				out = append(out, Op{Insert: ref.raw, Attributes: op.Attributes})
-			} else {
-				out = append(out, Op{Insert: ref.label, Attributes: ref.attrs()})
+			default:
+				out = append(out, ref.op(op.Attributes))
 			}
 			last = m[1]
 		}
-		if last < len(op.Insert) {
-			out = append(out, Op{Insert: op.Insert[last:], Attributes: op.Attributes})
+		if last < len(src) {
+			out = append(out, Op{Insert: src[last:], Attributes: op.Attributes})
 		}
 	}
 	return out
@@ -392,9 +475,12 @@ func restoreMentions(ops []Op, mentions []mention) []Op {
 func compact(ops []Op) []Op {
 	out := make([]Op, 0, len(ops))
 	for _, op := range ops {
-		if len(out) > 0 && sameAttrs(out[len(out)-1].Attributes, op.Attributes) {
-			out[len(out)-1].Insert += op.Insert
-			continue
+		cur, curOK := op.text()
+		if len(out) > 0 && curOK && sameAttrs(out[len(out)-1].Attributes, op.Attributes) {
+			if prev, prevOK := out[len(out)-1].text(); prevOK {
+				out[len(out)-1].Insert = prev + cur
+				continue
+			}
 		}
 		out = append(out, op)
 	}
@@ -408,8 +494,15 @@ func compact(ops []Op) []Op {
 func plain(ops []Op) string {
 	var sb strings.Builder
 	for _, op := range ops {
-		sb.WriteString(op.Insert)
-		if href, ok := op.Attributes["link"].(string); ok && href != "" && href != op.Insert {
+		str, ok := op.text()
+		if !ok {
+			// An embed still has a textual spelling; Slack turns :wave: typed
+			// as plain text into the emoji on send.
+			sb.WriteString(embedText(op.Insert))
+			continue
+		}
+		sb.WriteString(str)
+		if href, hasLink := op.Attributes["link"].(string); hasLink && href != "" && href != str {
 			sb.WriteString(" (" + href + ")")
 		}
 	}
@@ -467,7 +560,11 @@ func equalAttr(a, b any) bool {
 func deltaLength(ops []Op) int {
 	n := 0
 	for _, op := range ops {
-		n += utf8.RuneCountInString(op.Insert)
+		if str, ok := op.text(); ok {
+			n += utf8.RuneCountInString(str)
+			continue
+		}
+		n++ // Quill counts an embed as a single unit
 	}
 	return n
 }
@@ -512,4 +609,18 @@ func lintSource(src string, mentions []mention) []string {
 		}
 	}
 	return out
+}
+
+// embedText spells an embed for the plain-text flavor.
+func embedText(insert any) string {
+	embed, ok := insert.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if emoji, isEmoji := embed["slackemoji"].(map[string]any); isEmoji {
+		if text, isText := emoji["text"].(string); isText {
+			return text
+		}
+	}
+	return ""
 }

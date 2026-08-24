@@ -290,3 +290,99 @@ func TestRejectsInputBeyondSlackPasteLimit(t *testing.T) {
 		t.Fatalf("short input rejected: %v", err)
 	}
 }
+
+func TestConvertEmoji(t *testing.T) {
+	r, err := Convert("ship it :wave:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"insert":{"slackemoji":{"text":":wave:"}}}`
+	if !strings.Contains(r.DeltaJSON, want) {
+		t.Errorf("want %s\ngot:  %s", want, r.DeltaJSON)
+	}
+	// The plain flavor keeps the shortcode; Slack converts it on send.
+	if r.Plain != "ship it :wave:" {
+		t.Errorf("plain = %q", r.Plain)
+	}
+}
+
+// Slack stores a skin-tone modifier inside the same embed string.
+func TestConvertEmojiWithSkinTone(t *testing.T) {
+	r, err := Convert(":thumbsup::skin-tone-3: nice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"insert":{"slackemoji":{"text":":thumbsup::skin-tone-3:"}}}`
+	if !strings.Contains(r.DeltaJSON, want) {
+		t.Errorf("want %s\ngot:  %s", want, r.DeltaJSON)
+	}
+}
+
+// Colon-delimited runs that are not shortcodes must survive untouched.
+func TestEmojiPatternIgnoresColonRuns(t *testing.T) {
+	for _, src := range []string{
+		"meeting at 12:30:45 today",
+		"ratio:2:1 holds",
+		"slice a[1:2] and b[3:4]",
+		"http://example.com:8080/path",
+		"key:value:pair",
+		"UPPER:CASE: not emoji",
+	} {
+		r, err := Convert(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(r.DeltaJSON, "slackemoji") {
+			t.Errorf("%q was converted to an emoji embed\ngot: %s", src, r.DeltaJSON)
+		}
+		if r.Plain != src {
+			t.Errorf("plain = %q, want %q", r.Plain, src)
+		}
+	}
+}
+
+func TestEmojiInCodeStaysLiteral(t *testing.T) {
+	r, err := Convert("type `:wave:` to wave")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.DeltaJSON, "slackemoji") {
+		t.Errorf("emoji converted inside a code span\ngot: %s", r.DeltaJSON)
+	}
+	if !strings.Contains(r.Plain, ":wave:") {
+		t.Errorf("literal shortcode not restored: %q", r.Plain)
+	}
+}
+
+// An embed must not be merged into an adjacent text op by compact().
+func TestEmojiOpsAreNotMergedWithText(t *testing.T) {
+	r, err := Convert("a :wave: b :tada: c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(r.DeltaJSON, "slackemoji"); n != 2 {
+		t.Errorf("want 2 embeds, got %d\ngot: %s", n, r.DeltaJSON)
+	}
+	if r.Plain != "a :wave: b :tada: c" {
+		t.Errorf("plain = %q", r.Plain)
+	}
+}
+
+func TestEmojiAlongsideMentionsAndFormatting(t *testing.T) {
+	r, err := Convert("**ship** :tada: <@U0123456789|@Jane Doe>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"bold":true`, "slackemoji", `"id":"U0123456789"`} {
+		if !strings.Contains(r.DeltaJSON, want) {
+			t.Errorf("missing %s\ngot: %s", want, r.DeltaJSON)
+		}
+	}
+}
+
+// Quill counts an embed as one unit, which is what Slack's paste ceiling uses.
+func TestEmbedsCountAsOneTowardTheLengthLimit(t *testing.T) {
+	if _, err := Convert(strings.Repeat(":wave:", 4000)); err != nil {
+		t.Fatalf("4000 embeds should be well under the limit, got %v", err)
+	}
+}
