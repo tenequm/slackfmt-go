@@ -350,10 +350,17 @@ func compact(ops []Op) []Op {
 	return out
 }
 
+// plain builds the text/plain flavor that any app other than Slack receives,
+// and that Slack itself falls back to when the rich payload does not reach it.
+// Link hrefs are spelled out, because an op's insert holds only the link text:
+// dropping the href would make a pasted link disappear rather than degrade.
 func plain(ops []Op) string {
 	var sb strings.Builder
 	for _, op := range ops {
 		sb.WriteString(op.Insert)
+		if href, ok := op.Attributes["link"].(string); ok && href != "" && href != op.Insert {
+			sb.WriteString(" (" + href + ")")
+		}
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }

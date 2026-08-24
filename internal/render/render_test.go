@@ -174,3 +174,28 @@ func TestSentinelRunesInInputAreStripped(t *testing.T) {
 		t.Errorf("placeholder runes leaked into output: %q", r.Plain)
 	}
 }
+
+func TestPlainTextKeepsLinkHrefs(t *testing.T) {
+	r, err := Convert("see [TICKET-123](https://example.com/TICKET-123) for detail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "see TICKET-123 (https://example.com/TICKET-123) for detail"
+	if r.Plain != want {
+		t.Errorf("plain = %q, want %q", r.Plain, want)
+	}
+	// The rich flavor must be untouched: only the fallback changes.
+	if !strings.Contains(r.DeltaJSON, `{"insert":"TICKET-123","attributes":{"link":"https://example.com/TICKET-123"}}`) {
+		t.Errorf("rich delta changed\ngot: %s", r.DeltaJSON)
+	}
+}
+
+func TestPlainTextDoesNotDuplicateBareURLs(t *testing.T) {
+	r, err := Convert("ship it: https://example.com/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(r.Plain, "https://example.com/x") != 1 {
+		t.Errorf("bare URL duplicated in fallback: %q", r.Plain)
+	}
+}
