@@ -17,6 +17,11 @@ fmt:
 fmt-check:
     golangci-lint fmt --diff ./...
 
+# Fail on real Slack ids, org names or ticket refs (this repo is public)
+[group('quality')]
+private-data:
+    ./scripts/check-private-data.sh
+
 # Run linter
 [group('quality')]
 lint:
@@ -62,7 +67,7 @@ tidy:
 
 # Full gate: format check + lint + test
 [group('ci')]
-check: fmt-check lint test
+check: private-data fmt-check lint test
     @echo "All checks passed"
 
 # Remove build artifacts

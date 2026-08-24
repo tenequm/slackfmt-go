@@ -13,6 +13,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
+      # Enforced here too: a commit made with hooks skipped still fails.
+      - name: Check for private data
+        run: ./scripts/check-private-data.sh
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod

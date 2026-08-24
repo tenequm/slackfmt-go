@@ -14,8 +14,11 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
   `.golangci.yml` with a one-line justification - configuration is the only
   sanctioned place to override a linter, and it must be reasoned, not reflexive.
 - **No sensitive or personal data anywhere in this repo.** Examples, tests,
-  fixtures, and docs use generic placeholders only (e.g. `U0123456789`,
-  `@Jane Doe`). No real user IDs, names, workspaces, or org references.
+  fixtures, and docs use generic placeholders only (`U0123456789`, `@Jane Doe`,
+  `@example-team`, `#general`, `TICKET-123`). No real user IDs, names,
+  workspaces, or org references. `scripts/check-private-data.sh` enforces this
+  from the pre-commit hook, `just check`, and CI; add new placeholders to its
+  allowlist rather than working around it.
 - Follow the go-dev stack: gofumpt formatting, golangci-lint v2 gate,
   gotestsum, `just check` before every commit.
 - cgo is required (AppKit pasteboard); builds need `CGO_ENABLED=1` and the
