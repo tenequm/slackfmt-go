@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -35,7 +36,57 @@ type Result struct {
 
 const indentKey = "indent"
 
-var mentionRe = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|([^>]*))?>`)
+// mentionRe matches the user form <@U123|@Label>, Slack's own usergroup form
+// <!subteam^S123|@Label>, and <@S123> as a lenient alias for the latter.
+var mentionRe = regexp.MustCompile(`<(?:@([UWS][A-Z0-9]+)|!subteam\^(S[A-Z0-9]+))(?:\|([^>]*))?>`)
+
+// Mentions are lifted out of the source before Markdown parsing and put back
+// afterwards, because goldmark would otherwise consume some of them: the
+// content of <!subteam^S123|@example-team> is a valid email autolink, so the
+// angle brackets the token needs would be stripped before it could be matched.
+// The placeholder is a private-use rune pair, which no Markdown construct
+// treats as anything but ordinary text.
+const (
+	sentinelOpen  = '\uE000'
+	sentinelClose = '\uE001'
+)
+
+var sentinelRe = regexp.MustCompile(string(sentinelOpen) + `(\d+)` + string(sentinelClose))
+
+// mention is one extracted token: the entity to emit, plus the literal source
+// text to restore verbatim when it turns out to sit inside code.
+type mention struct {
+	raw   string
+	id    string
+	label string
+}
+
+// extractMentions swaps every mention token for a placeholder and returns the
+// rewritten source alongside the tokens, in order.
+func extractMentions(src string) (string, []mention) {
+	src = strings.Map(func(r rune) rune {
+		if r == sentinelOpen || r == sentinelClose {
+			return -1
+		}
+		return r
+	}, src)
+
+	var found []mention
+	rewritten := mentionRe.ReplaceAllStringFunc(src, func(tok string) string {
+		m := mentionRe.FindStringSubmatch(tok)
+		id := m[1]
+		if id == "" {
+			id = m[2]
+		}
+		label := m[3]
+		if label == "" {
+			label = "@" + id
+		}
+		found = append(found, mention{raw: tok, id: id, label: label})
+		return fmt.Sprintf("%c%d%c", sentinelOpen, len(found)-1, sentinelClose)
+	})
+	return rewritten, found
+}
 
 type builder struct {
 	src []byte
@@ -44,7 +95,8 @@ type builder struct {
 
 // Convert renders Markdown into a Slack Delta result.
 func Convert(markdown string) (Result, error) {
-	src := []byte(markdown)
+	stripped, mentions := extractMentions(markdown)
+	src := []byte(stripped)
 	md := goldmark.New(goldmark.WithExtensions(extension.GFM))
 	doc := md.Parser().Parse(text.NewReader(src))
 
@@ -63,14 +115,12 @@ func Convert(markdown string) (Result, error) {
 		b.block(n, nil)
 	}
 
-	// Compact first: goldmark splits a mention token across text ops at its
-	// `<` and space boundaries, so reassemble before matching.
-	ops := injectMentions(compact(b.ops))
-	mentions := 0
+	ops := restoreMentions(compact(b.ops), mentions)
+	count := 0
 	for _, op := range ops {
 		if op.Attributes != nil {
 			if _, ok := op.Attributes["slackmention"]; ok {
-				mentions++
+				count++
 			}
 		}
 	}
@@ -82,7 +132,7 @@ func Convert(markdown string) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("marshal delta: %w", err)
 	}
-	return Result{DeltaJSON: string(data), Plain: plain(ops), Mentions: mentions}, nil
+	return Result{DeltaJSON: string(data), Plain: plain(ops), Mentions: count}, nil
 }
 
 // blockBounds returns the source byte range a block spans, descending into
@@ -231,42 +281,53 @@ func (b *builder) rawHTML(n *ast.RawHTML) string {
 	return sb.String()
 }
 
-// injectMentions splits <@USERID|label> tokens out of text inserts into real
-// slackmention ops, leaving code spans/blocks untouched.
-func injectMentions(ops []Op) []Op {
+// restoreMentions turns each placeholder back into a real slackmention op.
+// Inside code spans and code blocks the original token text is restored
+// verbatim instead, so documentation of the syntax never becomes a live ping.
+func restoreMentions(ops []Op, mentions []mention) []Op {
+	if len(mentions) == 0 {
+		return ops
+	}
 	out := make([]Op, 0, len(ops))
 	for _, op := range ops {
+		literal := false
 		if op.Attributes != nil {
-			if _, code := op.Attributes["code"]; code {
-				out = append(out, op)
-				continue
-			}
-			if _, cb := op.Attributes["code-block"]; cb {
-				out = append(out, op)
-				continue
-			}
+			_, code := op.Attributes["code"]
+			_, block := op.Attributes["code-block"]
+			literal = code || block
 		}
-		matches := mentionRe.FindAllStringSubmatchIndex(op.Insert, -1)
+
+		matches := sentinelRe.FindAllStringSubmatchIndex(op.Insert, -1)
 		if matches == nil {
 			out = append(out, op)
 			continue
 		}
+
 		last := 0
 		for _, m := range matches {
 			if m[0] > last {
 				out = append(out, Op{Insert: op.Insert[last:m[0]], Attributes: op.Attributes})
 			}
-			id := op.Insert[m[2]:m[3]]
-			label := "@" + id
-			if m[4] >= 0 {
-				label = op.Insert[m[4]:m[5]]
+			idx, err := strconv.Atoi(op.Insert[m[2]:m[3]])
+			if err != nil || idx >= len(mentions) {
+				out = append(out, Op{Insert: op.Insert[m[0]:m[1]], Attributes: op.Attributes})
+				last = m[1]
+				continue
 			}
-			out = append(out, Op{
-				Insert: label,
-				Attributes: map[string]any{"slackmention": map[string]any{
-					"id": id, "label": label, "mention": false, "unverified": false,
-				}},
-			})
+			ref := mentions[idx]
+			if literal {
+				out = append(out, Op{Insert: ref.raw, Attributes: op.Attributes})
+			} else {
+				// Slack sets mention=true for usergroups (S ids) and false for
+				// individual users; verified against its own clipboard output.
+				out = append(out, Op{
+					Insert: ref.label,
+					Attributes: map[string]any{"slackmention": map[string]any{
+						"id": ref.id, "label": ref.label,
+						"mention": strings.HasPrefix(ref.id, "S"), "unverified": false,
+					}},
+				})
+			}
 			last = m[1]
 		}
 		if last < len(op.Insert) {

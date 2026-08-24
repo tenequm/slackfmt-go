@@ -23,8 +23,8 @@ func TestBuildWebCustomData(t *testing.T) {
 		t.Fatalf("entry count %d, want 1", count)
 	}
 
-	key, rest := readString16(t, rest)
-	val, rest := readString16(t, rest)
+	key, rest := decodeString16(t, rest)
+	val, rest := decodeString16(t, rest)
 	if key != "slack/texty" {
 		t.Fatalf("key = %q, want slack/texty", key)
 	}
@@ -46,7 +46,9 @@ func TestBuildWebCustomDataAlignment(t *testing.T) {
 	}
 }
 
-func readString16(t *testing.T, b []byte) (string, []byte) {
+// decodeString16 is deliberately an independent implementation, so a bug
+// shared with the production parser cannot hide behind it.
+func decodeString16(t *testing.T, b []byte) (string, []byte) {
 	t.Helper()
 	n := int(binary.LittleEndian.Uint32(b[:4]))
 	b = b[4:]
@@ -59,4 +61,39 @@ func readString16(t *testing.T, b []byte) (string, []byte) {
 		consumed += 4 - pad
 	}
 	return string(utf16.Decode(units)), b[consumed:]
+}
+
+func TestParseWebCustomDataRoundTrip(t *testing.T) {
+	for _, delta := range []string{
+		`{"ops":[{"insert":"hi"}]}`,
+		`{"ops":[{"insert":"odd length"}]}`,
+		`{"ops":[{"insert":"unicode: \u00e9\u4e2d\ud83d\ude00"}]}`,
+	} {
+		blob, err := buildWebCustomData(delta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := parseWebCustomData(blob)
+		if err != nil {
+			t.Fatalf("parse %q: %v", delta, err)
+		}
+		if got != delta {
+			t.Fatalf("round trip = %q, want %q", got, delta)
+		}
+	}
+}
+
+func TestParseWebCustomDataRejectsNonSlackPayloads(t *testing.T) {
+	for name, blob := range map[string][]byte{
+		"empty":     nil,
+		"too short": {1, 2, 3},
+		"oversized payload size": append(
+			binary.LittleEndian.AppendUint32(nil, 9999),
+			binary.LittleEndian.AppendUint32(nil, 1)...,
+		),
+	} {
+		if _, err := parseWebCustomData(blob); err == nil {
+			t.Fatalf("%s: expected an error", name)
+		}
+	}
 }

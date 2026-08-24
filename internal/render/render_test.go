@@ -95,3 +95,82 @@ func TestMentionInCodeNotInjected(t *testing.T) {
 		t.Fatalf("mentions = %d, want 0 (code span)", r.Mentions)
 	}
 }
+
+func TestConvertUsergroupMention(t *testing.T) {
+	// All three accepted spellings: Slack's own <!subteam^S..> form with and
+	// without a label, plus the <@S..> alias.
+	for _, tc := range []struct{ name, src, wantLabel string }{
+		{"canonical with label", "ping <!subteam^S0123456789|@example-team> now", "@example-team"},
+		{"canonical bare", "ping <!subteam^S0123456789> now", "@S0123456789"},
+		{"alias", "ping <@S0123456789|@example-team> now", "@example-team"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := Convert(tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Mentions != 1 {
+				t.Fatalf("mentions = %d, want 1\ngot: %s", r.Mentions, r.DeltaJSON)
+			}
+			want := `"slackmention":{"id":"S0123456789","label":"` + tc.wantLabel +
+				`","mention":true,"unverified":false}`
+			if !strings.Contains(r.DeltaJSON, want) {
+				t.Errorf("want %s\ngot:  %s", want, r.DeltaJSON)
+			}
+		})
+	}
+}
+
+// A usergroup token's content is a valid email autolink, so goldmark would
+// strip the angle brackets the token needs if mentions were matched after
+// parsing rather than lifted out before it.
+func TestUsergroupMentionSurvivesAutolinkParsing(t *testing.T) {
+	r, err := Convert("<!subteam^S0123456789|@example-team>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.DeltaJSON, `"link"`) {
+		t.Fatalf("token was parsed as a link\ngot: %s", r.DeltaJSON)
+	}
+	if r.Mentions != 1 {
+		t.Fatalf("mentions = %d, want 1\ngot: %s", r.Mentions, r.DeltaJSON)
+	}
+}
+
+func TestUsergroupMentionInCodeStaysLiteral(t *testing.T) {
+	r, err := Convert("use `<!subteam^S0123456789|@example-team>` to ping them")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Mentions != 0 {
+		t.Fatalf("mentions = %d, want 0 (code span)", r.Mentions)
+	}
+	// Asserted on Plain: DeltaJSON HTML-escapes the angle brackets to \u003c/\u003e.
+	if !strings.Contains(r.Plain, `<!subteam^S0123456789|@example-team>`) {
+		t.Errorf("literal token not restored inside code\ngot: %q", r.Plain)
+	}
+}
+
+func TestUserMentionIsNotFlaggedAsGroup(t *testing.T) {
+	r, err := Convert("<@U0123456789|@Jane Doe>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.DeltaJSON, `"mention":false`) {
+		t.Errorf("user mention should carry mention:false\ngot: %s", r.DeltaJSON)
+	}
+}
+
+func TestSentinelRunesInInputAreStripped(t *testing.T) {
+	r, err := Convert("before 0 after <@U0123456789|@Jane Doe>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Mentions != 1 {
+		t.Fatalf("mentions = %d, want 1 - a stray placeholder must not resolve\ngot: %s",
+			r.Mentions, r.DeltaJSON)
+	}
+	if strings.ContainsRune(r.Plain, '') || strings.ContainsRune(r.Plain, '') {
+		t.Errorf("placeholder runes leaked into output: %q", r.Plain)
+	}
+}

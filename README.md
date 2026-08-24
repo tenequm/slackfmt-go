@@ -29,16 +29,33 @@ echo "**bold**, _italic_, \`code\`, [a link](https://example.com)" | slackfmt-go
 
 ### Mentions
 
-Write mention tokens and they become real, notifying chips on paste:
+Write mention tokens and they become real, notifying chips on paste.
 
-- `<@U0123456789>` - mention by user ID (label defaults to the ID until Slack renders it)
-- `<@U0123456789|@Jane Doe>` - mention with an explicit display label
+**People:**
+
+- `<@U0123456789|@Jane Doe>` - **preferred.** The label is what the chip displays.
+- `<@U0123456789>` - works, but the chip is labelled with the raw ID, because
+  the clipboard payload carries no name for Slack to render.
+
+**User groups:**
+
+- `<!subteam^S0123456789|@example-team>` - Slack's own syntax, and the preferred form.
+- `<!subteam^S0123456789>` - label falls back to the raw ID, as above.
+- `<@S0123456789|@example-team>` - accepted alias, for symmetry with the user form.
 
 ```sh
-printf 'ping <@U0123456789> and <@U0987654321|@Jane Doe>' | slackfmt-go
+printf 'ping <@U0123456789|@Jane Doe> and <!subteam^S0987654321|@example-team>' | slackfmt-go
 ```
 
-Find a user's ID in Slack: profile -> overflow menu -> *Copy member ID*.
+Always pass the label. Groups are emitted with `mention: true` and users with
+`mention: false`, matching what Slack itself puts on the clipboard.
+
+Mention tokens inside code spans and code blocks are left as literal text, so
+documenting the syntax never fires a real ping.
+
+Find an ID in Slack: a person's via profile -> overflow menu -> *Copy member ID*;
+a group's via the group's page URL, or by copying a message that mentions it and
+running `slackfmt-go --inspect`.
 
 ### Supported formatting
 
@@ -48,6 +65,11 @@ lists (nested), blockquotes, and headings - standard GitHub-flavored Markdown.
 ### Flags
 
 - `--stdout` - print the Quill Delta JSON instead of writing the clipboard (debugging)
+- `--inspect` - print the Slack Delta currently *on* the clipboard and exit
+
+`--inspect` reads the payload back out, which is the way to check what was
+written and to learn how Slack encodes something: copy a message out of Slack,
+run `slackfmt-go --inspect`, and read the Delta it produced.
 
 ## Development
 

@@ -3,7 +3,7 @@
 A macOS CLI that converts GitHub-flavored Markdown into Slack's internal
 rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
 `org.chromium.web-custom-data`), so a paste into Slack preserves formatting
-**and** resolves `<@USERID>` mention tokens into real chips.
+**and** resolves `<@USERID>` / `<!subteam^GROUPID>` mention tokens into real chips.
 
 ## Hard rules
 
@@ -23,6 +23,20 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
 
 ## Layout
 
-- `cmd/slackfmt-go` - thin entrypoint (stdin -> clipboard, `--stdout` to dump Delta)
-- `internal/render` - Markdown -> Quill Delta + plain-text fallback + mention injection
-- `internal/clipboard` - Chromium pickle packing + NSPasteboard write
+- `cmd/slackfmt-go` - thin entrypoint (stdin -> clipboard; `--stdout` dumps the
+  Delta it would write, `--inspect` dumps the Delta already on the clipboard)
+- `internal/render` - Markdown -> Quill Delta + plain-text fallback + mentions
+- `internal/clipboard` - Chromium pickle pack/unpack + NSPasteboard read/write
+
+## Mentions
+
+Tokens are lifted out of the source *before* goldmark parses it and restored
+afterwards. This is load-bearing, not incidental: the content of
+`<!subteam^S123|@example-team>` is a valid email autolink, so parsing first would
+strip the angle brackets the token depends on. Do not move mention handling
+back to a post-parse pass over the ops.
+
+The `slackmention` entity's `mention` field is `true` for usergroup (`S`) ids
+and `false` for user (`U`/`W`) ids - verified by decoding Slack's own clipboard
+output, not inferred. Verify against a real payload via `--inspect` before
+changing anything about the entity shape.

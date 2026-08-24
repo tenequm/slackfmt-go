@@ -19,7 +19,17 @@ func main() {
 
 func run() error {
 	stdout := flag.Bool("stdout", false, "print the Quill Delta JSON instead of writing the clipboard")
+	inspect := flag.Bool("inspect", false, "print the Slack Delta currently on the clipboard and exit")
 	flag.Parse()
+
+	if *inspect {
+		delta, err := clipboard.Read()
+		if err != nil {
+			return fmt.Errorf("read clipboard: %w", err)
+		}
+		fmt.Println(delta)
+		return nil
+	}
 
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
