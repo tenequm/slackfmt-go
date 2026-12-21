@@ -30,6 +30,13 @@ rich-text clipboard format (Quill `slack/texty` Delta inside Chromium
   must be real binaries - a missing `lefthook` makes the generated hook print a
   notice and let the commit through, so the leak checks are silently off. CI
   runs the same checks, which is the backstop for exactly that.
+- Betterleaks must be v2. v2 dropped `git --staged`, so the hook pipes
+  `git diff --cached` into `betterleaks stdin --git-diff`. Every scan passes
+  `--validate=false --analyze=false` so a `BETTERLEAKS_VALIDATE` or
+  `BETTERLEAKS_ANALYZE` in the environment cannot send a found credential to
+  its provider. CI pins the release binary by version and SHA256 in
+  `.github/workflows/ci.yml`; bump both together. `go run ...@latest` would stay
+  on v1, because v2 lives at module path `/v2`.
 
 ## Layout
 
