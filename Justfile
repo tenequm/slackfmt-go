@@ -25,7 +25,7 @@ private-data:
 # Scan the full history for committed credentials
 [group('quality')]
 secrets:
-    betterleaks git --no-banner --redact
+    betterleaks git --no-banner --redact --validate=false --analyze=false
 
 # Run linter
 [group('quality')]

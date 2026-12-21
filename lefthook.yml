@@ -6,7 +6,9 @@ pre-commit:
       run: ./scripts/check-private-data.sh {staged_files}
     secrets:
       # Credentials and tokens, which the check above does not look for.
-      run: betterleaks git --staged --no-banner --redact
+      run: >-
+        bash -o pipefail -c 'git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/
+        | betterleaks stdin --git-diff --no-banner --redact --validate=false --analyze=false'
     fmt:
       glob: "*.go"
       run: golangci-lint fmt {staged_files}
